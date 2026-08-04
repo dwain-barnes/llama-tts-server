@@ -1,0 +1,2 @@
+*.patch -text
+src/tts-server.cpp text eol=lf
