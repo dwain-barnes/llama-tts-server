@@ -1,0 +1,4 @@
+build/
+models/
+*.wav
+__pycache__/
