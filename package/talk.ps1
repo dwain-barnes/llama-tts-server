@@ -73,7 +73,10 @@ if (-not (Test-ServerUp $ttsUrl 'The speaking model')) { exit 1 }
 
 # ------------------------------------------------------------------ recording
 function Get-DefaultMic {
-    $out = & ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1 | Out-String
+    # ffmpeg prints the device list to stderr; run via cmd so PowerShell never
+    # sees stderr directly (with ErrorActionPreference=Stop, any stderr line --
+    # even a harmless driver notice -- would otherwise kill the script).
+    $out = & cmd /c "ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1" | Out-String
     foreach ($line in ($out -split "`r?`n")) {
         if ($line -match '"([^"]+)"\s*\(audio\)') { return $Matches[1] }
     }
