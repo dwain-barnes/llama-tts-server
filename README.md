@@ -1,4 +1,4 @@
-# llama-tts-server
+﻿# llama-tts-server
 
 **A voice assistant that runs entirely on your own PC.** You speak, it answers
 out loud, and nothing you say ever reaches the internet. A warm turn takes under
@@ -15,7 +15,7 @@ stack.
 
 ## Hear it
 
-**[▶ demo-conversation.mp3](demo/demo-conversation.mp3)** — a real, unedited turn
+**[â–¶ demo-conversation.mp3](demo/demo-conversation.mp3)** â€” a real, unedited turn
 through the chain. Both voices are Pocket TTS: the question was synthesized with
 one reference voice, fed to the assistant as audio, and answered with another.
 
@@ -109,9 +109,9 @@ without a GPU, which is far faster than anyone talks, so it leaves the entire
 card to the language model.
 
 The Pocket TTS weights are
-[`EryriLabs/pocket-tts-en-GGUF`](https://huggingface.co/EryriLabs/pocket-tts-en-GGUF) —
+[`EryriLabs/pocket-tts-GGUF`](https://huggingface.co/EryriLabs/pocket-tts-GGUF) â€”
 made for this project. Other Pocket TTS conversions on the Hub target ONNX,
-CoreML or MLX, and the GGUF ones ship without the multimodal projector — this is
+CoreML or MLX, and the GGUF ones ship without the multimodal projector â€” this is
 the first complete model + mmproj pair that runs on llama.cpp's own Pocket TTS
 support, so nobody has to run the conversion themselves.
 
@@ -227,7 +227,7 @@ Or fetch them by hand from `ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF`: the `Q8_0`
 model file and the `bf16` mmproj file, into a `models` folder.
 
 For Pocket TTS, download the ready-made GGUFs from
-[`EryriLabs/pocket-tts-en-GGUF`](https://huggingface.co/EryriLabs/pocket-tts-en-GGUF)
+[`EryriLabs/pocket-tts-GGUF`](https://huggingface.co/EryriLabs/pocket-tts-GGUF)
 (`package\setup.ps1` does this automatically), or convert one language directory of
 [`kyutai/pocket-tts`](https://huggingface.co/kyutai/pocket-tts) (see llama.cpp's
 `tools/tts/README.md`) into a model plus mmproj pair, and keep one of its
@@ -373,7 +373,7 @@ The server stops at 512 frames unless you say otherwise, which is about 41
 seconds; `-n` moves that ceiling. It does not size a budget per utterance for
 you, so a client that cares should send `max_frames` (or `max_seconds`, which the
 server converts for you) on each request. Mine sends
-`min(512, (words + digits) * 14 + 30)`, sized so real speech never gets cut â€”
+`min(512, (words + digits) * 14 + 30)`, sized so real speech never gets cut Ã¢â‚¬â€
 digits count as words because "1,085" is five spoken words. If your client cares
 about tight audio, trimming trailing near-silence on your side is a cheap extra
 safety net.
@@ -475,7 +475,7 @@ is kept.
 
 ## License
 
-MIT. See [LICENSE](LICENSE) â€” it carries both the ggml authors' copyright, since
+MIT. See [LICENSE](LICENSE) Ã¢â‚¬â€ it carries both the ggml authors' copyright, since
 this builds on their work, and mine for the parts that are new here.
 
 The models are under their own licences, which are not MIT: check the Gemma

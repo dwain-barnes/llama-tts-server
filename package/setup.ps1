@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     One-time setup for the local voice assistant. Finds your GPU, picks weights
     that fit it, fetches everything, and writes the answers into
@@ -41,7 +41,7 @@ $VOICE_REPO = 'kyutai/tts-voices'
 $VOICE_FILE = 'unmute-prod-website/default_voice.wav'
 
 # Pocket TTS GGUFs, converted from kyutai/pocket-tts (CC-BY-4.0).
-$TTS_REPO = 'EryriLabs/pocket-tts-en-GGUF'
+$TTS_REPO = 'EryriLabs/pocket-tts-GGUF'
 $TTS_FILES = @('pocket-tts-en.gguf', 'mmproj-pocket-tts-en.gguf')
 
 Write-Host ""
