@@ -93,6 +93,11 @@ Keeping speech on the CPU is deliberate. Pocket TTS runs at about 5.8x realtime
 without a GPU, which is far faster than anyone talks, so it leaves the entire
 card to the language model.
 
+The Pocket TTS weights are
+[`EryriLabs/pocket-tts-en-GGUF`](https://huggingface.co/EryriLabs/pocket-tts-en-GGUF) —
+the first GGUF conversion of Kyutai's Pocket TTS on the Hub, made for this
+project and published so nobody has to run the conversion themselves.
+
 ## Speed
 
 Measured on one RTX 3090, Gemma 4 E4B at Q8_0 on the GPU, Pocket TTS on the CPU,
