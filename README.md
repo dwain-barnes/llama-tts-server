@@ -13,12 +13,22 @@ loads the model once and then answers `POST /v1/audio/speech` until you stop it.
 You can use it either way: as the whole assistant, or as one piece of your own
 stack.
 
-<!-- DEMO: replace this comment with the demo clip or GIF before release.
-     Suggested: a 20-30 second screen recording of `Start Voice Assistant.bat`
-     reaching READY, then one spoken question and its spoken answer, with the
-     latency line visible. Put the file in docs/demo.gif and embed it here. -->
+## Hear it
 
-_Demo clip coming here._
+**[▶ demo-conversation.mp3](demo/demo-conversation.mp3)** — a real, unedited turn
+through the chain. Both voices are Pocket TTS: the question was synthesized with
+one reference voice, fed to the assistant as audio, and answered with another.
+
+> **User (audio):** "Hey! Quick question. Why should I care about running a voice
+> assistant locally instead of using the cloud?"
+>
+> **Assistant (audio):** "You should care because running a voice assistant
+> locally keeps your data private. Plus, it can work even if your internet
+> connection is down."
+
+Gemma heard the question directly (no speech-to-text model in the chain) and the
+reply began speaking **1.74 s** after the request, streamed sentence by sentence.
+More clips on the [demo Space](https://huggingface.co/spaces/EryriLabs/pocket-tts-demo).
 
 ---
 
