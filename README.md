@@ -136,6 +136,43 @@ Pocket TTS on CPU only (24 threads, no GPU), English model plus mmproj and a ref
 | 4.0 s of audio | 1.24 s (3.2x realtime) |
 | 3.3 s of audio, warm | 1.10 s (3.0x realtime) |
 
+## Full voice chain: audio in, spoken reply out
+
+`scripts/voice-chat.py` wires this server to a llama-server running an audio-capable
+multimodal model, so a WAV goes in and a spoken WAV comes back. It needs only the
+standard library (`requests` is used if present).
+
+Start the two servers. The TTS server is happy on CPU; give the language model the GPU:
+
+```
+build\bin\Release\llama-tts-server.exe -m models\pocket-tts-en.gguf --mmproj models\mmproj-pocket-tts-en.gguf --tts-speaker-file voices\default_voice.wav --port 8100
+```
+
+```
+set CUDA_VISIBLE_DEVICES=0
+llama-server.exe -m gemma-4-E4B-it-Q8_0.gguf --mmproj mmproj-BF16.gguf -ngl 99 -c 8192 --reasoning off --port 8090
+```
+
+`--reasoning off` matters for a voice loop. Gemma 4 is a thinking model, and left on it
+spends the whole token budget in `reasoning_content` and returns an empty `content`,
+which the TTS server then rejects as an empty `input`. The per-request
+`chat_template_kwargs` and `reasoning_budget` fields did not override this; the server
+flag did.
+
+Then:
+
+```
+python scripts\voice-chat.py question.wav -o reply.wav
+```
+
+The script base64-encodes the WAV into an OpenAI-style `input_audio` content part,
+asks the model to answer as a voice assistant, sends the text reply to
+`POST /v1/audio/speech` with a `max_seconds` cap, and writes `reply.wav`. Useful flags:
+`--llm-url`, `--tts-url`, `--prompt`, `--system`, `--max-seconds`, `--text-only`.
+
+On a multi-GPU box set `CUDA_VISIBLE_DEVICES` for each process so the language model
+does not land on a card that is already busy.
+
 ## Credits
 
 Built on llama.cpp and its TTS work (merged via PR #26254) by its authors.
