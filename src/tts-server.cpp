@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -25,6 +26,12 @@ using json = nlohmann::ordered_json;
 
 static const size_t TTS_MAX_INPUT = 4096;
 
+// Fallback only. libmtmd does not expose the frame rate, so the first completed
+// request measures it (n_samples / sample_rate / n_frames) and every later
+// request uses the measured value. 12.5 fps matches the Pocket TTS pipeline's
+// own internal constant and is close enough for the first request's budget.
+static const double TTS_DEFAULT_FPS = 12.5;
+
 struct tts_server {
     llama_context     * lctx  = nullptr;
     mtmd_context      * mctx  = nullptr;
@@ -35,13 +42,22 @@ struct tts_server {
 
     // Base models have no speaker identity of their own: without a reference every
     // request samples a new voice, so a reply split over several requests changes
-    // voice mid-sentence. Loaded once, reused by every request.
+    // voice mid-sentence. Pocket TTS goes further and emits near-silence without
+    // one, so it is required at startup there. Loaded once, reused by every request.
     mtmd::bitmap_ptr speaker;
 
-    int32_t n_batch   = 512;
-    int32_t n_predict = 512;
-    int32_t top_k     = 50;
-    float   top_p     = 1.0f;
+    mtmd_gen_audio_type type = MTMD_GEN_AUDIO_TYPE_NONE;
+    bool lang_supported = false; // false for Pocket TTS: language is baked into the weights
+
+    int32_t  n_batch   = 512;
+    int32_t  n_predict = 512;
+    int32_t  top_k     = 50;
+    float    top_p     = 1.0f;
+    uint32_t seed      = UINT32_MAX;
+
+    // measured on the first successful generation, see TTS_DEFAULT_FPS
+    double fps = TTS_DEFAULT_FPS;
+    bool   fps_measured = false;
 
     std::mutex mtx;
 };
@@ -50,7 +66,8 @@ static void print_usage(int, char ** argv) {
     LOG("\nexample usage:\n");
     LOG("\n    %s -m backbone.gguf -mm mmproj.gguf --port 8100", argv[0]);
     LOG("\n    %s -hf user/model --port 8100\n", argv[0]);
-    LOG("\nthen:\n");
+    LOG("\nnote: Pocket TTS models require --tts-speaker-file");
+    LOG("\n\nthen:\n");
     LOG("\n    curl http://127.0.0.1:8100/v1/audio/speech -H \"Content-Type: application/json\" \\");
     LOG("\n         -d \"{\\\"input\\\":\\\"text to speak\\\"}\" -o out.wav\n");
     LOG("\n");
@@ -59,21 +76,25 @@ static void print_usage(int, char ** argv) {
 // caller must hold srv.mtx
 static bool tts_synthesize(tts_server & srv, const std::string & input, const std::string & lang,
                            int32_t max_frames, std::vector<char> & out_wav, int32_t & out_rate,
-                           int & out_frames) {
+                           int & out_frames, double & out_audio_s) {
     // the pipeline is reused across requests, so state living outside it must be
     // dropped here or the previous utterance bleeds into this one
+    srv.gen->reset();
     llama_memory_clear(llama_get_memory(srv.lctx), true);
     common_sampler_reset(srv.smpl);
 
     mtmd_helper_gen_audio_inp inp{};
-    inp.seq_id     = 0;
-    inp.prompt     = input.c_str();
-    inp.prompt_len = input.size();
-    inp.lang       = lang.c_str();
+    inp.seq_id      = 0;
+    inp.prompt      = input.c_str();
+    inp.prompt_len  = input.size();
+    // Pocket TTS has one set of weights per language and ignores this field;
+    // pass nothing rather than a language it cannot honour.
+    inp.lang        = srv.lang_supported ? lang.c_str() : nullptr;
     inp.speaker_ref = srv.speaker.get();
-    inp.top_k      = srv.top_k;
-    inp.top_p      = srv.top_p;
-    inp.out_type   = MTMD_HELPER_GEN_AUDIO_OUTTYPE_WAV;
+    inp.top_k       = srv.top_k;
+    inp.top_p       = srv.top_p;
+    inp.seed        = srv.seed;
+    inp.out_type    = MTMD_HELPER_GEN_AUDIO_OUTTYPE_WAV;
 
     if (srv.gen->set_input(&inp) != 0) {
         LOG_ERR("set_input failed\n");
@@ -91,37 +112,62 @@ static bool tts_synthesize(tts_server & srv, const std::string & input, const st
         }
     }
 
+    // note: some pipelines ignore this token and use the hidden state instead
     auto sample_semantic_code = [&]() -> llama_token {
         llama_token t = common_sampler_sample(srv.smpl, srv.lctx, -1);
         common_sampler_accept(srv.smpl, t, true);
         return t;
     };
 
+    // runaway cap: the per-request budget can only lower the startup limit
     const int n_max = max_frames > 0 ? std::min(max_frames, srv.n_predict) : srv.n_predict;
 
     int n_frames = 0;
     llama_token   sampled = sample_semantic_code();
     const float * h_state = llama_get_embeddings_ith(srv.lctx, -1);
 
-    for (; n_frames < n_max && !llama_vocab_is_eog(srv.vocab, sampled); n_frames++) {
+    bool stop = false;
+    while (!stop && n_frames < n_max) {
         const float * h_next = nullptr;
-        if (srv.gen->step_gen(sampled, h_state, &h_next) != 0) {
+
+        // stage 2+3: semantic --> acoustic details --> audio waveform
+        //            step_gen() runs both stages and returns new h_state for next step
+        if (srv.gen->step_gen(sampled, h_state, &h_next, &stop) != 0) {
             LOG_ERR("step_gen failed at frame %d\n", n_frames);
             return false;
         }
+        if (!h_next) {
+            break; // stopped without generating a frame
+        }
+
+        n_frames++;
         h_state = h_next;
         sampled = sample_semantic_code();
     }
 
-    const char * data     = nullptr;
-    size_t       data_len = 0;
-    if (srv.gen->get_output(&out_rate, &data, &data_len) != 0) {
+    if (!stop && n_frames >= n_max) {
+        LOG_WRN("hit the %d frame cap without an end-of-speech, output may be truncated\n", n_max);
+    }
+
+    const char * data      = nullptr;
+    size_t       data_len  = 0;
+    int64_t      n_samples = 0;
+    if (srv.gen->get_output(&out_rate, &data, &data_len, &n_samples) != 0) {
         LOG_ERR("get_output failed\n");
         return false;
     }
 
     out_wav.assign(data, data + data_len);
-    out_frames = n_frames;
+    out_frames  = n_frames;
+    out_audio_s = out_rate > 0 ? (double) n_samples / out_rate : 0.0;
+
+    // derive the model's frame rate from what it actually produced, so the
+    // seconds-based budget below does not depend on the hardcoded fallback
+    if (n_frames > 0 && out_audio_s > 0.0) {
+        srv.fps          = n_frames / out_audio_s;
+        srv.fps_measured = true;
+    }
+
     return true;
 }
 
@@ -146,6 +192,7 @@ int main(int argc, char ** argv) {
         return 1;
     }
 
+    // always enable embd, so that we can pass hidden states to the audio generation helper
     params.embedding = true;
 
     llama_backend_init();
@@ -166,6 +213,7 @@ int main(int argc, char ** argv) {
     srv.n_predict = params.n_predict > 0 ? params.n_predict : 512;
     srv.top_k     = params.sampling.top_k;
     srv.top_p     = params.sampling.top_p;
+    srv.seed      = params.sampling.seed;
 
     mtmd_context_params mtmd_params = mtmd_context_params_default();
     mtmd_params.use_gpu = params.mmproj_use_gpu;
@@ -174,10 +222,16 @@ int main(int argc, char ** argv) {
         LOG_ERR("failed to load mmproj %s\n", params.mmproj.path.c_str());
         return 1;
     }
-    if (mtmd_gen_audio_get_info(mctx.get()).type == MTMD_GEN_AUDIO_TYPE_NONE) {
+
+    const mtmd_gen_audio_info info = mtmd_gen_audio_get_info(mctx.get());
+    if (info.type == MTMD_GEN_AUDIO_TYPE_NONE) {
         LOG_ERR("mmproj does not support audio generation\n");
         return 1;
     }
+    srv.type = info.type;
+    // only Qwen3-TTS carries all languages in one set of weights
+    srv.lang_supported = info.type == MTMD_GEN_AUDIO_TYPE_QWEN3TTS;
+
     srv.mctx = mctx.get();
     srv.gen.reset(new mtmd_helper::gen_audio(srv.lctx, srv.mctx));
 
@@ -189,6 +243,11 @@ int main(int argc, char ** argv) {
         }
         srv.speaker.reset(wrapper.bitmap);
         LOG_INF("speaker reference: %s\n", params.tts_speaker_file.c_str());
+    } else if (srv.type == MTMD_GEN_AUDIO_TYPE_POCKETTTS) {
+        // Pocket TTS produces near-silence without a reference, so refuse to
+        // serve rather than answer every request with an unusable WAV
+        LOG_ERR("Pocket TTS requires a speaker reference, pass --tts-speaker-file <wav/mp3>\n");
+        return 1;
     } else {
         LOG_WRN("no --tts-speaker-file given: a Base model picks a new voice per request\n");
     }
@@ -233,6 +292,12 @@ int main(int argc, char ** argv) {
         std::string lang = "en";
         if (body.contains("lang") && body.at("lang").is_string()) {
             lang = body.at("lang").get<std::string>();
+            if (!srv.lang_supported) {
+                // one model per language, so the field cannot be honoured; say so
+                // in a header instead of failing a request that is otherwise fine
+                LOG_WRN("ignoring 'lang': this model's language is fixed by its weights\n");
+                res.set_header("X-TTS-Lang-Ignored", "1");
+            }
         }
 
         // stops a runaway generation from padding out to the frame limit
@@ -244,26 +309,42 @@ int main(int argc, char ** argv) {
                 return;
             }
         }
+        // convenience form of the same cap, converted with the model's frame rate
+        if (body.contains("max_seconds") && body.at("max_seconds").is_number()) {
+            const double max_seconds = body.at("max_seconds").get<double>();
+            if (max_seconds <= 0.0) {
+                send_error(res, 400, "'max_seconds' must be positive");
+                return;
+            }
+            const int32_t from_seconds = (int32_t) std::ceil(max_seconds * srv.fps);
+            max_frames = max_frames > 0 ? std::min(max_frames, from_seconds) : from_seconds;
+        }
 
         std::vector<char> wav;
-        int32_t rate   = 0;
-        int     frames = 0;
+        int32_t rate    = 0;
+        int     frames  = 0;
+        double  audio_s = 0.0;
 
         const int64_t t_start_us = ggml_time_us();
         {
             std::lock_guard<std::mutex> lock(srv.mtx);
-            if (!tts_synthesize(srv, input, lang, max_frames, wav, rate, frames)) {
+            if (!tts_synthesize(srv, input, lang, max_frames, wav, rate, frames, audio_s)) {
                 send_error(res, 500, "synthesis failed");
                 return;
             }
         }
         const double t_s = (ggml_time_us() - t_start_us) / 1e6;
 
-        LOG_INF("synthesized %d frames, %zu bytes (%d Hz) in %.2fs\n", frames, wav.size(), rate, t_s);
+        LOG_INF("synthesized %d frames, %zu bytes (%d Hz), audio %.2fs in %.2fs (%.2fx realtime)\n",
+                frames, wav.size(), rate, audio_s, t_s, t_s > 0 ? audio_s / t_s : 0.0);
 
         res.set_content(wav.data(), wav.size(), "audio/wav");
     });
 
+    LOG_INF("model: %s pipeline%s%s\n",
+            srv.type == MTMD_GEN_AUDIO_TYPE_POCKETTTS ? "Pocket TTS" : "Qwen3-TTS",
+            info.model_variant ? ", variant " : "",
+            info.model_variant ? info.model_variant : "");
     LOG_INF("listening on http://%s:%d\n", params.hostname.c_str(), params.port);
     if (!http.listen(params.hostname, params.port)) {
         LOG_ERR("failed to listen on %s:%d\n", params.hostname.c_str(), params.port);
