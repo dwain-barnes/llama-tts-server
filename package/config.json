@@ -2,6 +2,7 @@
   "gpuIndex": 0,
   "llmPort": 8090,
   "ttsPort": 8100,
+  "webUiPort": 8123,
   "quant": "auto",
   "contextSize": 8192,
   "llmGpuLayers": 99,

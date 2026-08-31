@@ -12,11 +12,15 @@
 .PARAMETER NoWarmup
     Skip the warm-up requests. Faster to "ready", but your first real question
     will take about half a minute longer.
+
+.PARAMETER NoWebUi
+    Do not start the browser front end, and do not open a browser window.
 #>
 [CmdletBinding()]
 param(
     [int]$GpuIndex = -1,
-    [switch]$NoWarmup
+    [switch]$NoWarmup,
+    [switch]$NoWebUi
 )
 
 $ErrorActionPreference = 'Stop'
@@ -179,6 +183,47 @@ try {
         }
     }
 
+    # --------------------------------------------------------------- web UI
+    # Optional, and deliberately quiet about failing: the PowerShell path
+    # (talk.ps1) is the supported one, and the browser front end is a bonus for
+    # anyone who has Python. Missing Python is a note, not an error.
+    $webUiPort = if ($cfg.PSObject.Properties['webUiPort']) { $cfg.webUiPort } else { 8123 }
+    $webUiUrl = "http://localhost:$webUiPort"
+    $pWeb = $null
+    if (-not $NoWebUi) {
+        Write-Step "Starting the browser front end"
+        $py = Get-Command python -ErrorAction SilentlyContinue
+        if (-not $py) { $py = Get-Command py -ErrorAction SilentlyContinue }
+        $webScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts\webui-server.py'
+
+        if (-not $py) {
+            Write-Warn2 "Python was not found, so the web UI is skipped."
+            Write-Info  "install it from python.org (or 'winget install Python.Python.3.12') to get it,"
+            Write-Info  "or just use .\talk.ps1 - it does not need Python."
+        } elseif (-not (Test-Path $webScript)) {
+            Write-Warn2 "scripts\webui-server.py is missing, so the web UI is skipped."
+        } elseif (Get-NetTCPConnection -LocalPort $webUiPort -State Listen -ErrorAction SilentlyContinue) {
+            Write-Warn2 "port $webUiPort is already in use, so the web UI is skipped."
+        } else {
+            try {
+                $webArgs = @($webScript, '--port', "$webUiPort",
+                             '--llm-url', $llmUrl, '--tts-url', $ttsUrl)
+                $pWeb = Start-Process -FilePath $py.Source -ArgumentList $webArgs -PassThru -NoNewWindow `
+                    -RedirectStandardOutput (Join-Path $logDir 'webui.out.log') `
+                    -RedirectStandardError  (Join-Path $logDir 'webui.err.log')
+                [void]$children.Add($pWeb)
+                [void](Add-ProcessToJob -Job $job -Process $pWeb)
+                Wait-ForHttp -Url "$webUiUrl/api/health" -TimeoutSeconds 20 -Label 'the web UI' -Process $pWeb | Out-Null
+                Write-Ok "web UI on $webUiUrl"
+                Start-Process $webUiUrl | Out-Null
+            } catch {
+                Write-Warn2 "the web UI did not start: $($_.Exception.Message)"
+                Write-Info  "see package\logs\webui.err.log - .\talk.ps1 still works"
+                $pWeb = $null
+            }
+        }
+    }
+
     $total = ((Get-Date) - $t0).TotalSeconds
 
     # ------------------------------------------------------------------ ready
@@ -189,7 +234,13 @@ try {
     Write-Host ""
     Write-Host ("   Both models are loaded and warm ({0:N0} seconds)." -f $total) -ForegroundColor White
     Write-Host ""
-    Write-Host "   To talk to it, open a second PowerShell window here and run:" -ForegroundColor White
+    if ($pWeb) {
+        Write-Host "   Talk to it in your browser:" -ForegroundColor White
+        Write-Host "       $webUiUrl" -ForegroundColor Cyan
+        Write-Host "   (it should have opened already - hold the mic button and speak)" -ForegroundColor DarkGray
+        Write-Host ""
+    }
+    Write-Host "   Or from PowerShell: open a second window here and run:" -ForegroundColor White
     Write-Host "       .\talk.ps1" -ForegroundColor Cyan
     Write-Host ""
     Write-Host "   Or send it a recording you already have:" -ForegroundColor White

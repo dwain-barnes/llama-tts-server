@@ -24,6 +24,7 @@ Every path may be absolute or relative to the repository root.
 | `gpuIndex` | Which NVIDIA card the language model runs on. Set per process as `CUDA_VISIBLE_DEVICES`, so the two servers never fight over a card. Run `nvidia-smi` to see the numbering. | `0` |
 | `llmPort` | Port for `llama-server` (the model that listens and thinks). | `8090` |
 | `ttsPort` | Port for `llama-tts-server` (the model that speaks). | `8100` |
+| `webUiPort` | Port for the browser front end (`scripts\webui-server.py`), which the launcher starts when Python is installed and then opens in your browser. The page talks only to this port; it never sees `llmPort` or `ttsPort`. | `8123` |
 | `quant` | Which Gemma weight file to use: `auto`, `Q8_0`, `UD-Q4_K_XL`, or any other filename suffix present in the Unsloth repo. `auto` picks from free VRAM. | `auto` |
 | `contextSize` | Context window passed to `llama-server` as `-c`. | `8192` |
 | `llmGpuLayers` | Layers offloaded to the GPU (`-ngl`). `setup.ps1` sets this to `0` when it decides you are running on CPU. | `99` |

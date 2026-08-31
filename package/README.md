@@ -40,6 +40,15 @@ Want to see what it would do without downloading anything?
 It starts both models, warms them up, and prints **READY**. That takes about a
 minute the first time. Leave that window open.
 
+If you have Python installed it also starts the browser front end and opens
+<http://localhost:8123>. Hold the big mic button, speak, let go, and the answer
+comes back out loud. No Python? The window says so and carries on - `talk.ps1`
+below does not need it. To skip the browser entirely:
+
+```powershell
+.\start-voice-assistant.ps1 -NoWebUi
+```
+
 Then, in a second PowerShell window in this folder:
 
 ```powershell
@@ -64,6 +73,8 @@ Press Ctrl+C in the first window when you are finished. Both servers shut down.
 | "The model replied with nothing at all" | The `--reasoning off` flag went missing. Start from the `.bat` file, which always sets it. |
 | "No usable NVIDIA GPU found" | Either you have no NVIDIA card, or its driver is not installed. It will fall back to CPU and be slow. |
 | "the thinking model stopped unexpectedly" | Look in `logs\llm.err.log`. Usually out of video memory: run `setup.ps1 -Quant UD-Q4_K_XL`. |
+| The browser page says "server unreachable" | The launcher window is closed or still starting. The pills go green as soon as both models answer. |
+| The browser will not give the page a microphone | Use `http://localhost:8123`, not the machine's IP - browsers only allow microphone access on localhost or HTTPS. |
 | Recording does nothing | ffmpeg is missing. `winget install Gyan.FFmpeg`, or record in Windows Sound Recorder and use `-InputWav`. |
 | Setup cannot find the speech model | The Pocket TTS GGUFs are not on Hugging Face yet. See the note in the main README. |
 
@@ -76,6 +87,7 @@ Everything the two servers print goes to `logs\`.
 | `Setup.bat` / `setup.ps1` | one-time setup: hardware check, model download, config |
 | `Start Voice Assistant.bat` / `start-voice-assistant.ps1` | starts, warms and supervises both servers |
 | `Talk.bat` / `talk.ps1` | record, ask, hear the answer |
+| `..\webui\` + `..\scripts\webui-server.py` | the browser front end, started for you when Python is present |
 | `config.json` | shipped defaults, never written to |
 | `config.local.json` | your settings, written by setup, ignored by git |
 | `config.md` | what every setting does |

@@ -49,6 +49,35 @@ just slowly.
 
 ---
 
+## Talk to it in your browser
+
+If Python is installed, `Start Voice Assistant.bat` also brings up a small local
+web app and opens it for you at **<http://localhost:8123>**. Hold the mic button
+(or click it once for hands-free), speak, and the answer streams back as text
+and plays out loud sentence by sentence, while the model is still writing the
+rest.
+
+![The browser front end: a dark chat window with a big mic button and per-reply timings](webui/screenshot.png)
+
+- The page records with WebAudio and encodes 24 kHz mono 16-bit WAV itself - no
+  libraries, no build step, nothing fetched from a CDN. It works with the
+  network cable out.
+- `scripts/webui-server.py` (standard library only) serves the page and proxies
+  the whole chain, so the browser never talks to ports 8090 or 8100 directly.
+- Under each reply is the time to the first word and the first sound. The status
+  pills say whether each model is up.
+- It is a real conversation: history is kept per browser session, and **New
+  chat** forgets it.
+
+No Python? The launcher says so and carries on - `package\talk.ps1` is the
+PowerShell path and needs nothing extra. `-NoWebUi` skips the browser on purpose.
+
+Serve it to yourself only. It listens on `127.0.0.1`, has no authentication, and
+browsers will not hand a page a microphone unless it came from `localhost` or
+HTTPS.
+
+---
+
 ## How it works
 
 Three parts, all local:
@@ -58,6 +87,7 @@ Three parts, all local:
 | `llama-server` with **Gemma 4 E4B** + its audio projector | hears your recording and writes a reply | GPU |
 | **`llama-tts-server`** with **Pocket TTS** | turns that reply into speech | CPU |
 | `talk.ps1` / `scripts/voice-chat.py` | records, chains the two, plays the answer | wherever |
+| `scripts/webui-server.py` + `webui/` | the same chain behind a browser page on port 8123 | wherever |
 
 Keeping speech on the CPU is deliberate. Pocket TTS runs at about 5.8x realtime
 without a GPU, which is far faster than anyone talks, so it leaves the entire
@@ -319,6 +349,40 @@ part, asks the model to answer as a voice assistant, sends the text reply to
 `POST /v1/audio/speech` with a `max_seconds` cap, and writes `reply.wav`. Useful
 flags: `--llm-url`, `--tts-url`, `--prompt`, `--system`, `--max-seconds`,
 `--text-only`.
+
+### The same chain over HTTP
+
+`scripts/webui-server.py` is that chain with a browser in front of it. Run it
+next to the two servers (it reads `package/config.local.json` for the ports):
+
+```
+python scripts\webui-server.py --port 8123
+```
+
+| endpoint | what it does |
+|---|---|
+| `GET /` | the page in `webui/` |
+| `GET /api/health` | both backends, aggregated: `{"llm":{"ok":true,...},"tts":{...},"ok":true}` |
+| `POST /api/chat` | `{sessionId, audio: <base64 wav>, text}` in, server-sent events out |
+| `GET /api/audio/<id>` | one synthesised sentence, as a WAV |
+| `POST /api/clear` | `{sessionId}` - forget that conversation |
+
+Every `/api/chat` event is one `data:` line of JSON with a `type`:
+
+```
+session   {sessionId}                     the id to send with the next turn
+start     {firstTokenMs}                  the model has begun writing
+delta     {text}                          a token or two of the reply
+sentence  {index, text}                   a finished sentence, now queued for speech
+audio     {index, url, seconds, ttsMs, atMs}   that sentence, spoken
+error     {message, index?}               one sentence failed, or the stream did
+done      {text, sentences, firstTokenMs, firstAudioMs, llmMs, totalMs, ok}
+```
+
+Deltas and audio events interleave, because the speech server is already working
+on sentence one while the model writes sentence two. History is kept in memory
+per `sessionId`; the audio of older turns is dropped from the context, the text
+is kept.
 
 ---
 
