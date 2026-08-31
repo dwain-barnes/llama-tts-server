@@ -95,8 +95,10 @@ card to the language model.
 
 The Pocket TTS weights are
 [`EryriLabs/pocket-tts-en-GGUF`](https://huggingface.co/EryriLabs/pocket-tts-en-GGUF) —
-the first GGUF conversion of Kyutai's Pocket TTS on the Hub, made for this
-project and published so nobody has to run the conversion themselves.
+made for this project. Other Pocket TTS conversions on the Hub target ONNX,
+CoreML or MLX, and the GGUF ones ship without the multimodal projector — this is
+the first complete model + mmproj pair that runs on llama.cpp's own Pocket TTS
+support, so nobody has to run the conversion themselves.
 
 ## Speed
 
