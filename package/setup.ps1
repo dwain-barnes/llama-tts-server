@@ -40,11 +40,8 @@ $LLM_MMPROJ = 'mmproj-BF16.gguf'
 $VOICE_REPO = 'kyutai/tts-voices'
 $VOICE_FILE = 'unmute-prod-website/default_voice.wav'
 
-# TODO(publish): the Pocket TTS GGUFs are not on Hugging Face yet. Until they
-# are, setup copies them from the folder named by `pocketTtsLocalSource` in
-# config.json. Once published, replace this with a normal repo download:
-#   $TTS_REPO = 'dwainbarnes/pocket-tts-en-GGUF'   # <-- placeholder, not live
-$TTS_REPO = $null
+# Pocket TTS GGUFs, converted from kyutai/pocket-tts (CC-BY-4.0).
+$TTS_REPO = 'EryriLabs/pocket-tts-en-GGUF'
 $TTS_FILES = @('pocket-tts-en.gguf', 'mmproj-pocket-tts-en.gguf')
 
 Write-Host ""

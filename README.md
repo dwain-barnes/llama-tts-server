@@ -161,15 +161,12 @@ python scripts/download_models.py
 Or fetch them by hand from `ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF`: the `Q8_0`
 model file and the `bf16` mmproj file, into a `models` folder.
 
-For Pocket TTS, convert one language directory of
+For Pocket TTS, download the ready-made GGUFs from
+[`EryriLabs/pocket-tts-en-GGUF`](https://huggingface.co/EryriLabs/pocket-tts-en-GGUF)
+(`package\setup.ps1` does this automatically), or convert one language directory of
 [`kyutai/pocket-tts`](https://huggingface.co/kyutai/pocket-tts) (see llama.cpp's
 `tools/tts/README.md`) into a model plus mmproj pair, and keep one of its
 reference voices handy: Pocket TTS will not start without one.
-
-> **Note:** the converted Pocket TTS GGUFs are not on Hugging Face yet. They will
-> be published, and `package\setup.ps1` will download them like everything else.
-> Until then, `setup.ps1` copies them from a local folder you point it at, and
-> the copy site is marked with a `TODO(publish)` in that script.
 
 For the full assistant, `package\setup.ps1` fetches everything, including
 `unsloth/gemma-4-E4B-it-GGUF` and a reference voice from
