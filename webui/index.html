@@ -30,6 +30,12 @@
     <div class="status" id="status" role="status" aria-live="polite">
       <span class="pill" id="pill-llm"><i class="dot"></i>thinking</span>
       <span class="pill" id="pill-tts"><i class="dot"></i>speech</span>
+      <button class="ghost voice-chip" id="btn-voices" type="button"
+              aria-haspopup="dialog" aria-expanded="false"
+              title="Choose the voice that speaks the replies">
+        <span class="voice-chip-swatch" id="voice-chip-swatch" aria-hidden="true"></span>
+        <span id="voice-chip-name">voice</span>
+      </button>
       <button class="ghost" id="btn-clear" type="button" title="Start a new conversation">New chat</button>
     </div>
   </header>
@@ -74,6 +80,61 @@
   </footer>
 
 </div>
+
+<!-- Voice library: the drawer is part of the page rather than a popup so it can
+     hold real state - previews, a recorder, a growing list of cards. -->
+<div class="scrim" id="voice-scrim" hidden></div>
+<aside class="drawer" id="voice-drawer" role="dialog" aria-modal="true"
+       aria-labelledby="voice-drawer-title" hidden>
+  <header class="drawer-head">
+    <div>
+      <h2 id="voice-drawer-title">Voice library</h2>
+      <p>Every voice is a short reference recording. Pick one to speak the
+         replies, or add your own.</p>
+    </div>
+    <button class="icon-btn" id="voice-close" type="button" aria-label="Close the voice library">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" aria-hidden="true">
+        <path d="M6 6l12 12M18 6L6 18"></path>
+      </svg>
+    </button>
+  </header>
+
+  <div class="voice-grid" id="voice-grid" aria-live="polite">
+    <p class="voice-empty" id="voice-loading">Reading the library...</p>
+  </div>
+
+  <!-- The clone path. Hidden until "Add a voice" is pressed. -->
+  <section class="voice-add" id="voice-add" hidden aria-labelledby="voice-add-title">
+    <h3 id="voice-add-title">Add a voice</h3>
+    <p class="voice-add-hint">
+      Ten seconds of clear speech is enough. Read anything - the words do not
+      matter, only the voice.
+    </p>
+
+    <div class="voice-add-row">
+      <input id="voice-name" class="text-input" type="text" maxlength="48"
+             autocomplete="off" placeholder="Name this voice">
+    </div>
+
+    <div class="voice-add-row">
+      <button class="record-btn" id="voice-record" type="button">
+        <span class="rec-dot" aria-hidden="true"></span>
+        <span id="voice-record-label">Record 10 seconds</span>
+      </button>
+      <button class="ghost" id="voice-pick" type="button">Or choose a WAV</button>
+      <input id="voice-file" type="file" accept="audio/wav,.wav" hidden>
+    </div>
+
+    <p class="voice-add-status" id="voice-add-status"></p>
+
+    <div class="voice-add-row end">
+      <button class="ghost" id="voice-cancel" type="button">Cancel</button>
+      <button class="primary-btn" id="voice-save" type="button" disabled>Save voice</button>
+    </div>
+  </section>
+</aside>
+
 <script src="app.js"></script>
 </body>
 </html>

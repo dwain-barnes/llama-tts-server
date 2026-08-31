@@ -29,6 +29,10 @@ It looks at your graphics card, picks weights that will fit, downloads about
 8 GB the first time, and writes the answers into `config.local.json`. Run it again any
 time; it skips whatever you already have.
 
+It also fills `..\models\voices\` with four starter voices - `default`, `calm`,
+`happy` and `narration`. That folder is the voice library; anything you drop in
+it becomes a voice.
+
 Want to see what it would do without downloading anything?
 
 ```powershell
@@ -63,6 +67,26 @@ Already have a recording?
 .\talk.ps1 -InputWav C:\path\to\question.wav
 ```
 
+## Changing the voice
+
+In the browser, the chip at the top right names the voice that will speak next.
+Click it to open the voice library: a card for each voice with a preview button,
+and an **Add a voice** card that records about ten seconds from your microphone
+(or takes a WAV you already have), names it, and adds it without a restart. Your
+pick is remembered.
+
+From PowerShell, name it directly:
+
+```powershell
+.\talk.ps1 -Voice narration
+```
+
+To see what is there:
+
+```powershell
+(Invoke-RestMethod http://127.0.0.1:8100/v1/audio/voices).voices.name
+```
+
 Press Ctrl+C in the first window when you are finished. Both servers shut down.
 
 ## When something goes wrong
@@ -75,6 +99,8 @@ Press Ctrl+C in the first window when you are finished. Both servers shut down.
 | "the thinking model stopped unexpectedly" | Look in `logs\llm.err.log`. Usually out of video memory: run `setup.ps1 -Quant UD-Q4_K_XL`. |
 | The browser page says "server unreachable" | The launcher window is closed or still starting. The pills go green as soon as both models answer. |
 | The browser will not give the page a microphone | Use `http://localhost:8123`, not the machine's IP - browsers only allow microphone access on localhost or HTTPS. |
+| "a voice named ... already exists" | Pick another name, or delete the WAV from `..\models\voices\`. |
+| A new voice is refused for its length | The clip has to be between 3 and 30 seconds of RIFF/WAVE audio. |
 | Recording does nothing | ffmpeg is missing. `winget install Gyan.FFmpeg`, or record in Windows Sound Recorder and use `-InputWav`. |
 | Setup cannot find the speech model | The Pocket TTS GGUFs are not on Hugging Face yet. See the note in the main README. |
 
@@ -88,6 +114,7 @@ Everything the two servers print goes to `logs\`.
 | `Start Voice Assistant.bat` / `start-voice-assistant.ps1` | starts, warms and supervises both servers |
 | `Talk.bat` / `talk.ps1` | record, ask, hear the answer |
 | `..\webui\` + `..\scripts\webui-server.py` | the browser front end, started for you when Python is present |
+| `..\models\voices\` | the voice library - one WAV per voice, written by setup and by the browser |
 | `config.json` | shipped defaults, never written to |
 | `config.local.json` | your settings, written by setup, ignored by git |
 | `config.md` | what every setting does |

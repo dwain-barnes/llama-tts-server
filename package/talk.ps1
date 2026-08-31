@@ -28,6 +28,11 @@
     which starts the audio about a second sooner. Streaming needs Python on your
     PATH; without it this falls back to the non-streaming path automatically.
 
+.PARAMETER Voice
+    Speak the reply in this voice, by name. The speech server lists what it has:
+        (Invoke-RestMethod http://127.0.0.1:8100/v1/audio/voices).voices.name
+    Left out, it uses whatever voice the server started with.
+
 .PARAMETER Device
     ffmpeg microphone name, if the automatic pick is wrong. List them with:
         ffmpeg -list_devices true -f dshow -i dummy
@@ -42,6 +47,7 @@ param(
     [string]$InputWav,
     [string]$Text,
     [string]$Output,
+    [string]$Voice,
     [switch]$NoPlay,
     [string]$Device,
     [switch]$NoStream,
@@ -160,6 +166,7 @@ if ($wav -and -not $NoStream -and (Test-Path $voiceChat)) {
         $pyArgs = @($voiceChat, $wav, '-o', $Output,
                     '--llm-url', $llmUrl, '--tts-url', $ttsUrl,
                     '--max-seconds', $MaxSeconds)
+        if ($Voice)  { $pyArgs += @('--voice', $Voice) }
         if ($NoPlay) { $pyArgs += '--no-play' }
         & $py.Source @pyArgs
         if ($LASTEXITCODE -eq 0) {
@@ -219,6 +226,7 @@ Write-Step "Speaking"
 $t1 = Get-Date
 $body = @{ input = $reply; response_format = 'wav' }
 if ($MaxSeconds -gt 0) { $body.max_seconds = $MaxSeconds }
+if ($Voice) { $body.voice = $Voice }   # OpenAI's field name
 try {
     $r = Invoke-WebRequest -Uri "$ttsUrl/v1/audio/speech" -Method Post -UseBasicParsing `
          -Body ($body | ConvertTo-Json) -ContentType 'application/json' -TimeoutSec 300

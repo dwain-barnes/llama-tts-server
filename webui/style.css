@@ -326,6 +326,224 @@ kbd {
 .mic.busy { opacity: 0.55; cursor: progress; }
 .mic:disabled { cursor: not-allowed; }
 
+/* ---------------------------------------------------------- voice library */
+
+/* The chip in the topbar is the only permanent sign of the library: it names
+   the voice that will speak next, and opens the drawer. */
+.voice-chip {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding-left: 7px;
+  max-width: 170px;
+}
+.voice-chip span:last-child {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.voice-chip-swatch {
+  width: 16px; height: 16px; flex: none;
+  border-radius: 5px;
+  background: linear-gradient(150deg, var(--accent), var(--accent-2));
+  box-shadow: 0 0 12px -3px var(--accent);
+}
+
+.scrim {
+  position: fixed; inset: 0; z-index: 40;
+  background: rgba(4, 5, 9, 0.62);
+  backdrop-filter: blur(3px);
+  animation: fade 0.22s ease both;
+}
+
+.drawer {
+  position: fixed; z-index: 41;
+  top: 0; right: 0; bottom: 0;
+  width: min(460px, 100vw);
+  display: flex; flex-direction: column;
+  padding: 22px 22px 26px;
+  overflow-y: auto;
+  color: var(--text);
+  background:
+    radial-gradient(120% 60% at 100% 0%, rgba(139,123,255,0.16) 0%, transparent 62%),
+    radial-gradient(90% 50% at 0% 100%, rgba(53,214,196,0.10) 0%, transparent 65%),
+    #0a0b12;
+  border-left: 1px solid var(--line);
+  box-shadow: -30px 0 80px -40px #000;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255,255,255,0.14) transparent;
+  animation: slide-in 0.28s cubic-bezier(.2,.8,.25,1) both;
+}
+/* `display: flex` above would otherwise beat the hidden attribute's own rule. */
+.drawer[hidden], .scrim[hidden], .voice-add[hidden] { display: none; }
+
+.drawer::-webkit-scrollbar { width: 8px; }
+.drawer::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 8px; }
+
+.drawer-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 14px;
+  margin-bottom: 20px;
+}
+.drawer-head h2 {
+  margin: 0 0 6px;
+  font-size: 20px; letter-spacing: -0.3px;
+  background: linear-gradient(96deg, #ffffff 25%, #b9b2ff 70%, var(--accent-2));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.drawer-head p { margin: 0; color: var(--muted); font-size: 13px; max-width: 40ch; }
+
+.icon-btn {
+  flex: none;
+  width: 32px; height: 32px;
+  display: grid; place-items: center;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: color 0.2s, background 0.2s;
+}
+.icon-btn:hover { color: var(--text); background: var(--surface-2); }
+.icon-btn svg { width: 15px; height: 15px; }
+
+.voice-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(178px, 1fr));
+  gap: 12px;
+}
+.voice-empty { grid-column: 1 / -1; color: var(--faint); font-size: 13px; margin: 4px 0; }
+
+.voice-card {
+  position: relative;
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 13px 13px 11px;
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  cursor: pointer;
+  transition: transform 0.16s, border-color 0.2s, background 0.2s, box-shadow 0.2s;
+}
+.voice-card:hover { transform: translateY(-2px); background: var(--surface-2); }
+.voice-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* The selected card is the one thing on screen that glows. */
+.voice-card.active {
+  border-color: rgba(139,123,255,0.65);
+  background: linear-gradient(160deg, rgba(139,123,255,0.16), rgba(53,214,196,0.06));
+  box-shadow: 0 16px 40px -22px var(--accent), inset 0 1px 0 rgba(255,255,255,0.08);
+}
+
+/* Each voice gets its own hue, derived from its name, so the grid stays
+   readable at a glance as it grows past a handful of cards. */
+.voice-art {
+  height: 52px;
+  display: flex; align-items: center; gap: 3px;
+  padding: 0 12px;
+  border-radius: 10px;
+  overflow: hidden;
+  background:
+    linear-gradient(150deg,
+      hsl(var(--h) 70% 62% / 0.30),
+      hsl(calc(var(--h) + 45) 70% 50% / 0.14));
+}
+.voice-art i {
+  flex: 1;
+  min-width: 2px;
+  border-radius: 3px;
+  background: hsl(var(--h) 85% 76%);
+  opacity: 0.85;
+}
+.voice-card.active .voice-art i { opacity: 1; }
+.voice-card.playing .voice-art i { animation: bars 0.9s ease-in-out infinite alternate; }
+
+.voice-row { display: flex; align-items: center; gap: 8px; }
+.voice-name {
+  flex: 1; min-width: 0;
+  font-size: 13.5px; font-weight: 600; letter-spacing: 0.1px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.voice-badge {
+  flex: none;
+  font-size: 10px; letter-spacing: 0.7px; text-transform: uppercase;
+  color: var(--accent-2);
+}
+.voice-play {
+  flex: none;
+  width: 26px; height: 26px;
+  display: grid; place-items: center;
+  color: var(--muted);
+  background: rgba(255,255,255,0.06);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  cursor: pointer;
+  transition: color 0.2s, background 0.2s;
+}
+.voice-play:hover { color: #fff; background: var(--accent); border-color: transparent; }
+.voice-play svg { width: 11px; height: 11px; }
+.voice-play.loading { color: var(--accent-2); animation: spin 1s linear infinite; }
+
+/* The way in for a new voice: same footprint as a card, obviously not one. */
+.voice-card.add {
+  align-items: center; justify-content: center;
+  min-height: 122px;
+  gap: 8px;
+  color: var(--muted);
+  background: none;
+  border-style: dashed;
+}
+.voice-card.add:hover { color: var(--text); border-color: rgba(139,123,255,0.6); }
+.voice-card.add svg { width: 20px; height: 20px; }
+.voice-card.add span { font-size: 12.5px; }
+
+/* ---- add-a-voice composer */
+
+.voice-add {
+  margin-top: 18px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: var(--surface);
+  animation: rise 0.3s ease both;
+}
+.voice-add h3 { margin: 0 0 5px; font-size: 14px; }
+.voice-add-hint { margin: 0 0 13px; color: var(--faint); font-size: 12.5px; }
+.voice-add-row { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; flex-wrap: wrap; }
+.voice-add-row.end { justify-content: flex-end; margin-bottom: 0; margin-top: 14px; }
+.voice-add-status { margin: 0; font-size: 12px; color: var(--muted); min-height: 1.2em; }
+.voice-add-status.bad { color: var(--danger); }
+.voice-add-status.good { color: var(--ok); }
+
+.record-btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  font: inherit; font-size: 12.5px;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 7px 15px;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+}
+.record-btn:hover { border-color: rgba(255,107,129,0.5); }
+.record-btn .rec-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--danger);
+}
+.record-btn.recording { border-color: var(--danger); background: rgba(255,107,129,0.12); }
+.record-btn.recording .rec-dot { animation: blink 0.9s steps(2, start) infinite; }
+
+.primary-btn {
+  font: inherit; font-size: 12.5px; font-weight: 600;
+  color: #fff;
+  background: linear-gradient(150deg, #7d6bff, #4534c9);
+  border: 0; border-radius: 999px;
+  padding: 8px 18px;
+  cursor: pointer;
+  box-shadow: 0 12px 28px -16px var(--accent);
+  transition: opacity 0.2s, transform 0.15s;
+}
+.primary-btn:hover:not(:disabled) { transform: translateY(-1px); }
+.primary-btn:disabled { opacity: 0.4; cursor: not-allowed; box-shadow: none; }
+
 /* ---------------------------------------------------------------- keyframes */
 
 @keyframes rise {
@@ -340,6 +558,16 @@ kbd {
 @keyframes pulse {
   0%   { transform: scale(1);    opacity: 0.75; }
   100% { transform: scale(1.45); opacity: 0; }
+}
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes slide-in {
+  from { transform: translateX(26px); opacity: 0; }
+  to   { transform: none; opacity: 1; }
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes bars {
+  from { transform: scaleY(0.45); }
+  to   { transform: scaleY(1); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -365,4 +593,7 @@ kbd {
   .mute { grid-area: mute; justify-self: start; }
   .bubble { max-width: 88%; }
   .welcome { margin-top: 4vh; }
+  .drawer { width: 100vw; padding: 18px 16px 22px; }
+  .voice-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .voice-chip { max-width: 120px; }
 }

@@ -77,6 +77,17 @@ $mTtsMm  = Assert-Path $cfg.models.ttsMmproj  'the speech model projector'
 $mVoice  = Assert-Path $cfg.models.voice      'the reference voice'
 Write-Ok "all files present"
 
+# The voice library: a folder of reference WAVs, one voice per file. Created if
+# it is missing so the "add a voice" card in the web UI always has somewhere to
+# write; setup.ps1 fills it with a few presets.
+$voicesDir = if ($cfg.models.voicesDir) { Resolve-ConfigPath $cfg.models.voicesDir }
+             else { Join-Path (Split-Path $mVoice -Parent) 'voices' }
+if (-not (Test-Path $voicesDir)) {
+    New-Item -ItemType Directory -Path $voicesDir -Force | Out-Null
+}
+$voiceCount = @(Get-ChildItem -Path $voicesDir -Filter '*.wav' -File -ErrorAction SilentlyContinue).Count
+Write-Ok ("voice library: {0} voice(s) in {1}" -f $voiceCount, $voicesDir)
+
 foreach ($port in @($cfg.llmPort, $cfg.ttsPort)) {
     $busy = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
     if ($busy) {
@@ -136,6 +147,11 @@ try {
         '--host', '127.0.0.1',
         '--port', "$($cfg.ttsPort)"
     )
+    # Every WAV in here becomes a named voice the web UI can pick, and the page's
+    # "add a voice" card writes new ones back into it. The speaker file above
+    # stays as the voice named 'default', so a machine with no voices folder
+    # behaves exactly as before.
+    if ($voicesDir) { $ttsArgs += @('--tts-voices-dir', $voicesDir) }
     if ($cfg.ttsOnCpu) { $ttsArgs += @('-ngl', '0') }
 
     $pTts = Start-Process -FilePath $binTts -ArgumentList $ttsArgs -PassThru -NoNewWindow `

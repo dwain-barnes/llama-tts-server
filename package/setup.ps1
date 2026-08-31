@@ -272,6 +272,93 @@ if ($Force -or -not $cfg.models.voice -or -not (Test-Path (Resolve-ConfigPath $c
     }
 } else { Write-Ok "default_voice.wav - already configured" }
 
+# --- voice library
+# A folder of reference WAVs, one voice per file, named after the file. The
+# speech server offers each as a named voice and the web UI shows them as cards.
+# Everything here is keyed on the destination name, so running setup again is a
+# no-op rather than four more downloads.
+Write-Step "Filling the voice library"
+
+$voicesDir = Join-Path $modelsDir 'voices'
+if (-not (Test-Path $voicesDir)) { New-Item -ItemType Directory -Path $voicesDir -Force | Out-Null }
+
+function Get-PresetVoice {
+    param([string]$Repo, [string]$File, [string]$DestDir, [string]$Name)
+
+    $dest = Join-Path $DestDir "$Name.wav"
+    if (Test-Path $dest) {
+        Write-Ok ("{0} - already here" -f "$Name.wav")
+        return $dest
+    }
+    if ($DryRun) {
+        Write-Info ("would download {0} as {1}.wav" -f [IO.Path]::GetFileName($File), $Name)
+        return $dest
+    }
+
+    # Downloaded into a scratch folder rather than straight into the library:
+    # `hf download` leaves a .cache directory and the repo's own subfolders
+    # behind, and the library is a folder a person opens - one WAV per voice,
+    # nothing else. Hugging Face also names these after the recording session,
+    # so the wanted name is applied on the way in.
+    $tmp = Join-Path $DestDir ('.download-' + $Name)
+    try {
+        if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+        New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+
+        # `hf` writes its progress to stderr, which PowerShell turns into an
+        # error record; under `$ErrorActionPreference = 'Stop'` that would abort
+        # a download that is in fact going fine. Judge it by the file instead.
+        $prev = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { [void](Get-HubFile -Repo $Repo -File $File -DestDir $tmp) }
+        catch { Write-Info $_.Exception.Message }
+        finally { $ErrorActionPreference = $prev }
+
+        # Called for its side effect only: `hf` may flatten the file or keep the
+        # repo's folder layout, so take the WAV from wherever it actually landed.
+        $src = (Get-ChildItem -Path $tmp -Filter '*.wav' -File -Recurse |
+                Sort-Object Length -Descending | Select-Object -First 1).FullName
+        if (-not $src -or -not (Test-Path $src)) {
+            Write-Warn2 ("could not fetch the '{0}' voice" -f $Name)
+            return $null
+        }
+        Move-Item -Path $src -Destination $dest -Force
+    } finally {
+        if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    Write-Ok ("{0} - {1}" -f "$Name.wav", (Format-Size (Get-Item $dest).Length))
+    return $dest
+}
+
+# The default voice is the one the server already uses, so it goes in under the
+# name 'default' and stays the one selected until someone picks another. The
+# three expresso clips are two different speakers in three different deliveries,
+# which is enough for the difference to be obvious the first time you try them.
+$defaultInLibrary = Join-Path $voicesDir 'default.wav'
+if (-not (Test-Path $defaultInLibrary)) {
+    $src = Resolve-ConfigPath $cfg.models.voice
+    if ($src -and (Test-Path $src)) {
+        if (-not $DryRun) { Copy-Item -Path $src -Destination $defaultInLibrary -Force }
+        Write-Ok "default.wav - copied from your reference voice"
+    }
+} else { Write-Ok "default.wav - already here" }
+
+$presets = @(
+    @{ Name = 'calm';      File = 'expresso/ex03-ex01_calm_001_channel1_1143s.wav' },
+    @{ Name = 'happy';     File = 'expresso/ex03-ex01_happy_001_channel1_334s.wav' },
+    @{ Name = 'narration'; File = 'expresso/ex04-ex01_narration_001_channel1_605s.wav' }
+)
+foreach ($preset in $presets) {
+    try {
+        [void](Get-PresetVoice -Repo $VOICE_REPO -File $preset.File -DestDir $voicesDir -Name $preset.Name)
+    } catch {
+        Write-Warn2 ("could not fetch the '{0}' voice: {1}" -f $preset.Name, $_.Exception.Message)
+        Write-Warn2 "The assistant still works; the library will just have one voice fewer."
+    }
+}
+$cfg.models.voicesDir = $voicesDir
+
 # ---------------------------------------------------------------------- save
 Write-Step "Saving your settings"
 if ($DryRun) {

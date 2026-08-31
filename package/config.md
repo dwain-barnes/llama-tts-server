@@ -38,6 +38,7 @@ Every path may be absolute or relative to the repository root.
 | `models.tts` | Pocket TTS weights. | filled in by `setup.ps1` |
 | `models.ttsMmproj` | Pocket TTS projector. | filled in by `setup.ps1` |
 | `models.voice` | Reference voice WAV. Pocket TTS will not start without one. Swap in any clean 4-10 second clip to change the voice. | filled in by `setup.ps1` |
+| `models.voicesDir` | The voice library: a folder of reference WAVs, one voice per file, named after the file. The browser writes new voices here. | `models\voices` next to `models.voice` |
 | `pocketTtsLocalSource` | Folder to copy the Pocket TTS GGUFs from, while they are not yet published on Hugging Face. See the TODO in `setup.ps1`. | `I:\models\pocket-tts` |
 
 ## Quant tiers used by `auto`
@@ -50,6 +51,14 @@ Every path may be absolute or relative to the repository root.
 
 ## Changing the voice
 
-Point `models.voice` at any clean WAV of the speaker you want. Four to ten
-seconds of clear speech is plenty. There are several hundred to choose from at
+Easiest: open <http://localhost:8123>, click the voice chip at the top right, and
+pick a card. That choice is per browser and takes effect on the next message.
+
+To add one, use **Add a voice** in that panel, or drop a WAV into the folder
+`models.voicesDir` points at and restart. The filename becomes the voice name, so
+`aunt-mary.wav` is the voice `aunt-mary`. Four to ten seconds of clear speech is
+plenty; the server accepts 3 to 30. There are several hundred to choose from at
 <https://huggingface.co/kyutai/tts-voices>.
+
+`models.voice` is still the fallback the server starts with, offered as the voice
+named `default`. Pocket TTS will not start without it.

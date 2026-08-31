@@ -18,7 +18,8 @@
     "llmMmproj": "",
     "tts": "",
     "ttsMmproj": "",
-    "voice": ""
+    "voice": "",
+    "voicesDir": ""
   },
   "pocketTtsLocalSource": "I:\\models\\pocket-tts"
 }

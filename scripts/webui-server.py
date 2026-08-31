@@ -177,6 +177,47 @@ def backend_health(llm_url, tts_url):
     return out
 
 
+def proxy_voices(tts_url, method, body=None, timeout=30):
+    """Pass the voice library through untouched: same JSON, same status code.
+
+    The page never talks to the speech server directly, so this is the only way
+    it can list voices or add one - but there is nothing to translate, so the
+    proxy stays a pipe rather than growing its own schema.
+    """
+    url = tts_url.rstrip("/") + "/v1/audio/voices"
+    req = urllib.request.Request(
+        url, data=body, method=method,
+        headers={"Content-Type": "application/json"} if body else {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", "replace")
+        try:
+            return exc.code, json.loads(raw)
+        except ValueError:
+            return exc.code, {"error": {"message": raw or exc.reason}}
+    except Exception as exc:
+        return 502, {"error": {"message": "the speech server is not answering: %s" % exc}}
+
+
+def proxy_speak(tts_url, text, voice, max_seconds=8.0, timeout=120):
+    """One-shot synthesis, used by the voice library's preview button.
+
+    Deliberately separate from the chat chain: a preview has no conversation,
+    no history and no sentence splitting, it is just "say this in that voice".
+    """
+    payload = {"input": text, "response_format": "wav", "max_seconds": max_seconds}
+    if voice:
+        payload["voice"] = voice
+    req = urllib.request.Request(
+        tts_url.rstrip("/") + "/v1/audio/speech",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
 def wav_seconds(blob):
     try:
         params, frames = vc.wav_params(blob)
@@ -293,6 +334,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             return self._json(200, backend_health(self.server.llm_url,
                                                   self.server.tts_url))
+        if path == "/api/voices":
+            code, obj = proxy_voices(self.server.tts_url, "GET")
+            return self._json(code, obj)
         if path.startswith("/api/audio/"):
             clip = AUDIO.get(path[len("/api/audio/"):])
             if clip is None:
@@ -308,6 +352,25 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/chat":
                 return self.api_chat()
+            if path == "/api/voices":
+                # the speech server does its own validation (RIFF, length,
+                # name); forwarding the body keeps one set of rules
+                code, obj = proxy_voices(self.server.tts_url, "POST",
+                                         self._read_body(), timeout=60)
+                return self._json(code, obj)
+            if path == "/api/speak":
+                body = json.loads(self._read_body() or b"{}") or {}
+                text = (body.get("text") or "").strip()
+                if not text:
+                    return self._json(400, {"error": "nothing to say"})
+                try:
+                    wav = proxy_speak(self.server.tts_url, text,
+                                      (body.get("voice") or "").strip() or None)
+                except urllib.error.HTTPError as exc:
+                    return self._send(exc.code, exc.read(), "application/json")
+                if not wav.startswith(b"RIFF"):
+                    return self._json(502, {"error": "the speech server did not return a WAV"})
+                return self._send(200, wav, "audio/wav")
             if path == "/api/clear":
                 body = self._read_body()
                 sid = (json.loads(body or b"{}") or {}).get("sessionId")
@@ -361,6 +424,8 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 return self._json(400, {"error": "audio is not valid base64"})
 
+        voice = (req.get("voice") or "").strip() or None
+
         sid = req.get("sessionId") or uuid.uuid4().hex
         session = SESSIONS.get(sid)
 
@@ -373,7 +438,7 @@ class Handler(BaseHTTPRequestHandler):
 
         self._event({"type": "session", "sessionId": sid})
         try:
-            self._run_chain(session, audio_b64, text)
+            self._run_chain(session, audio_b64, text, voice)
         except Exception as exc:
             self.log_message("chat chain failed: %s", exc)
             try:
@@ -381,9 +446,13 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
-    def _run_chain(self, session, audio_b64, text):
+    def _run_chain(self, session, audio_b64, text, voice=None):
         t0 = time.time()
+        # The voice is chosen per request, not per server: the page sends
+        # whatever the user picked in the library and vc.speak() puts it in the
+        # 'voice' field. None means "whatever the speech server defaults to".
         tts_args = SimpleNamespace(tts_url=self.server.tts_url,
+                                   voice=voice,
                                    max_seconds=30.0, timeout=300.0)
 
         with session.lock:

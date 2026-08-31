@@ -134,6 +134,11 @@ def speak(args, text, max_seconds=None):
     cap = args.max_seconds if max_seconds is None else max_seconds
     if cap:
         payload["max_seconds"] = cap
+    # OpenAI's field name. Left out entirely when unset, so the speech server
+    # falls back to whatever it was started with.
+    voice = getattr(args, "voice", None)
+    if voice:
+        payload["voice"] = voice
     return post_json(
         args.tts_url.rstrip("/") + "/v1/audio/speech",
         payload,
@@ -406,6 +411,9 @@ def main(argv=None):
     p.add_argument("-o", "--output", default="reply.wav", help="output WAV path")
     p.add_argument("--llm-url", default=DEFAULT_LLM_URL)
     p.add_argument("--tts-url", default=DEFAULT_TTS_URL)
+    p.add_argument("--voice", default=None,
+                   help="name of a voice from the speech server's library "
+                        "(see GET /v1/audio/voices); default is the server's own")
     p.add_argument("--system", default=DEFAULT_SYSTEM_PROMPT)
     p.add_argument("--model", default="gemma", help="model name field (unused by llama-server)")
     p.add_argument("--max-seconds", type=float, default=30.0,

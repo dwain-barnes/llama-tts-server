@@ -21,7 +21,24 @@
     clear: document.getElementById("btn-clear"),
     mute: document.getElementById("mute"),
     pillLlm: document.getElementById("pill-llm"),
-    pillTts: document.getElementById("pill-tts")
+    pillTts: document.getElementById("pill-tts"),
+
+    voicesBtn: document.getElementById("btn-voices"),
+    voiceChipName: document.getElementById("voice-chip-name"),
+    voiceChipSwatch: document.getElementById("voice-chip-swatch"),
+    scrim: document.getElementById("voice-scrim"),
+    drawer: document.getElementById("voice-drawer"),
+    voiceClose: document.getElementById("voice-close"),
+    voiceGrid: document.getElementById("voice-grid"),
+    voiceAdd: document.getElementById("voice-add"),
+    voiceName: document.getElementById("voice-name"),
+    voiceRecord: document.getElementById("voice-record"),
+    voiceRecordLabel: document.getElementById("voice-record-label"),
+    voicePick: document.getElementById("voice-pick"),
+    voiceFile: document.getElementById("voice-file"),
+    voiceStatus: document.getElementById("voice-add-status"),
+    voiceCancel: document.getElementById("voice-cancel"),
+    voiceSave: document.getElementById("voice-save")
   };
 
   var sessionId = localStorage.getItem("va.session") || randomId();
@@ -205,21 +222,28 @@
     "if(ch&&ch.length){this.port.postMessage(new Float32Array(ch));}return true;}}" +
     "registerProcessor('cap',Cap);";
 
-  var mic = {
-    ctx: null, stream: null, node: null, source: null, analyser: null,
-    chunks: [], total: 0, rate: SAMPLE_RATE
-  };
+  /* Open the microphone and hand every frame of samples to `onFrame`.
+   * Both the chat recorder and the voice-cloning recorder go through here, so
+   * the worklet/ScriptProcessor dance and the teardown live in one place.
+   * Resolves with a handle: { rate, analyser, close() }.
+   */
+  function openCapture(onFrame) {
+    var parts = { ctx: null, stream: null, node: null, source: null };
 
-  function startRecording() {
-    if (state.recording || state.busy) return Promise.resolve();
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      systemNote("This browser will not give the page a microphone. Type your question instead.");
-      return Promise.resolve();
+    function close() {
+      if (parts.node) {
+        try { parts.node.disconnect(); parts.node.onaudioprocess = null; } catch (e) {}
+      }
+      if (parts.source) { try { parts.source.disconnect(); } catch (e) {} }
+      if (parts.stream) parts.stream.getTracks().forEach(function (t) { t.stop(); });
+      if (parts.ctx) { try { parts.ctx.close(); } catch (e) {} }
+      parts.node = parts.source = parts.stream = parts.ctx = null;
     }
-    stopPlayback();
-    state.recording = true;
-    paintMic();
-    setMeterLabel("listening", true);
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return Promise.reject(new Error(
+        "This browser will not give the page a microphone."));
+    }
 
     return navigator.mediaDevices.getUserMedia({
       audio: {
@@ -229,51 +253,79 @@
         autoGainControl: true
       }
     }).then(function (stream) {
-      if (!state.recording) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
-      mic.stream = stream;
+      parts.stream = stream;
       var Ctx = window.AudioContext || window.webkitAudioContext;
       var ctx;
       try { ctx = new Ctx({ sampleRate: SAMPLE_RATE }); }
       catch (e) { ctx = new Ctx(); }
-      mic.ctx = ctx;
-      mic.rate = ctx.sampleRate;
-      mic.chunks = [];
-      mic.total = 0;
+      parts.ctx = ctx;
 
-      mic.source = ctx.createMediaStreamSource(stream);
-      mic.analyser = ctx.createAnalyser();
-      mic.analyser.fftSize = 1024;
-      mic.analyser.smoothingTimeConstant = 0.6;
-      mic.source.connect(mic.analyser);
-      drawMeter();
+      parts.source = ctx.createMediaStreamSource(stream);
+      var analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      analyser.smoothingTimeConstant = 0.6;
+      parts.source.connect(analyser);
+
+      // Worklets need a destination to be pulled; a muted gain does it.
+      function attach(node) {
+        var sink = ctx.createGain();
+        sink.gain.value = 0;
+        parts.source.connect(node);
+        node.connect(sink).connect(ctx.destination);
+        parts.node = node;
+      }
+
+      function useScriptProcessor() {
+        var node = ctx.createScriptProcessor(4096, 1, 1);
+        node.onaudioprocess = function (ev) {
+          onFrame(new Float32Array(ev.inputBuffer.getChannelData(0)));
+        };
+        attach(node);
+      }
+
+      var handle = { rate: ctx.sampleRate, analyser: analyser, close: close };
 
       if (ctx.audioWorklet) {
         var url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: "text/javascript" }));
         return ctx.audioWorklet.addModule(url).then(function () {
           URL.revokeObjectURL(url);
           var node = new AudioWorkletNode(ctx, "cap");
-          node.port.onmessage = function (ev) { collect(ev.data); };
-          mic.source.connect(node);
-          // Worklets need a destination to be pulled; a muted gain does it.
-          var sink = ctx.createGain();
-          sink.gain.value = 0;
-          node.connect(sink).connect(ctx.destination);
-          mic.node = node;
-        }).catch(useScriptProcessor);
+          node.port.onmessage = function (ev) { onFrame(ev.data); };
+          attach(node);
+          return handle;
+        }).catch(function () {
+          useScriptProcessor();
+          return handle;
+        });
       }
-      return useScriptProcessor();
+      useScriptProcessor();
+      return handle;
+    }).catch(function (err) {
+      close();
+      throw err;
+    });
+  }
 
-      function useScriptProcessor() {
-        var node = ctx.createScriptProcessor(4096, 1, 1);
-        node.onaudioprocess = function (ev) {
-          collect(new Float32Array(ev.inputBuffer.getChannelData(0)));
-        };
-        var sink = ctx.createGain();
-        sink.gain.value = 0;
-        mic.source.connect(node);
-        node.connect(sink).connect(ctx.destination);
-        mic.node = node;
-      }
+  var mic = {
+    handle: null, analyser: null,
+    chunks: [], total: 0, rate: SAMPLE_RATE
+  };
+
+  function startRecording() {
+    if (state.recording || state.busy) return Promise.resolve();
+    stopPlayback();
+    state.recording = true;
+    mic.chunks = [];
+    mic.total = 0;
+    paintMic();
+    setMeterLabel("listening", true);
+
+    return openCapture(collect).then(function (handle) {
+      if (!state.recording) { handle.close(); return; }
+      mic.handle = handle;
+      mic.analyser = handle.analyser;
+      mic.rate = handle.rate;
+      drawMeter();
     }).catch(function (err) {
       state.recording = false;
       paintMic();
@@ -289,12 +341,9 @@
   }
 
   function teardownMic() {
-    if (mic.node) { try { mic.node.disconnect(); mic.node.onaudioprocess = null; } catch (e) {} }
-    if (mic.source) { try { mic.source.disconnect(); } catch (e) {} }
-    if (mic.stream) mic.stream.getTracks().forEach(function (t) { t.stop(); });
-    if (mic.ctx) { try { mic.ctx.close(); } catch (e) {} }
-    mic.node = mic.source = mic.stream = mic.analyser = null;
-    mic.ctx = null;
+    if (mic.handle) mic.handle.close();
+    mic.handle = null;
+    mic.analyser = null;
   }
 
   function stopRecording(send) {
@@ -420,7 +469,12 @@
     fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sessionId: sessionId, audio: audioB64, text: text })
+      body: JSON.stringify({
+        sessionId: sessionId,
+        audio: audioB64,
+        text: text,
+        voice: voices.selected     // the proxy passes this straight to the speech server
+      })
     }).then(function (resp) {
       if (!resp.ok || !resp.body) {
         return resp.text().then(function (t) { throw new Error(t || ("HTTP " + resp.status)); });
@@ -518,6 +572,388 @@
     }
   }
 
+  /* -------------------------------------------------------- voice library */
+
+  // Short enough to synthesise in about a second on CPU, long enough that two
+  // voices are obviously different.
+  var PREVIEW_TEXT = "Hello. This is how I sound when I read your replies out loud.";
+  var CLONE_SECONDS = 10;
+
+  var voices = {
+    list: [],
+    selected: localStorage.getItem("va.voice") || null,
+    fallback: null,          // the server's own default, used if the saved pick is gone
+    previews: {},            // name -> object URL, so a second press is instant
+    audio: null,             // the preview currently playing
+    playingName: null,
+    open: false,
+    clip: null,              // { buffer, seconds, source } waiting to be saved
+    recorder: null
+  };
+
+  // Stable per-name hue and bar pattern: the same voice always looks the same,
+  // and two voices next to each other rarely look alike.
+  function hashName(name) {
+    var h = 2166136261;
+    for (var i = 0; i < name.length; i++) {
+      h ^= name.charCodeAt(i);
+      h = (h * 16777619) >>> 0;
+    }
+    return h;
+  }
+
+  // Raw hash values mod 360 clump: several unrelated names land in the same
+  // corner of the wheel. Stepping by the golden angle spreads them out, so a
+  // grid of five or six voices reads as five or six different colours.
+  function hueFor(name) {
+    return Math.round(((hashName(name) % 977) * 137.508) % 360);
+  }
+
+  function voiceArt(name) {
+    var art = document.createElement("div");
+    art.className = "voice-art";
+    var h = hashName(name);
+    art.style.setProperty("--h", String(hueFor(name)));
+    for (var i = 0; i < 14; i++) {
+      var bar = document.createElement("i");
+      h = (h * 1103515245 + 12345) >>> 0;
+      bar.style.height = (14 + (h % 30)) + "px";
+      bar.style.animationDelay = (i * 0.045).toFixed(2) + "s";
+      art.appendChild(bar);
+    }
+    return art;
+  }
+
+  function svgIcon(paths, fill) {
+    var ns = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", fill ? "currentColor" : "none");
+    svg.setAttribute("stroke", fill ? "none" : "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    var p = document.createElementNS(ns, "path");
+    p.setAttribute("d", paths);
+    svg.appendChild(p);
+    return svg;
+  }
+
+  function paintChip() {
+    var name = voices.selected || voices.fallback;
+    el.voiceChipName.textContent = name || "voice";
+    el.voiceChipSwatch.style.background = name
+      ? "linear-gradient(150deg, hsl(" + hueFor(name) + " 75% 62%), " +
+        "hsl(" + (hueFor(name) + 45) + " 70% 46%))"
+      : "";
+  }
+
+  function selectVoice(name) {
+    voices.selected = name;
+    localStorage.setItem("va.voice", name);
+    paintChip();
+    renderVoices();
+  }
+
+  function renderVoices() {
+    el.voiceGrid.innerHTML = "";
+
+    if (!voices.list.length) {
+      var empty = document.createElement("p");
+      empty.className = "voice-empty";
+      empty.textContent =
+        "No voices yet. The speech server was started without a voice folder, " +
+        "or the folder is empty.";
+      el.voiceGrid.appendChild(empty);
+    }
+
+    voices.list.forEach(function (v) {
+      var card = document.createElement("button");
+      card.type = "button";
+      card.className = "voice-card" + (v.name === voices.selected ? " active" : "") +
+                       (v.name === voices.playingName ? " playing" : "");
+      card.setAttribute("aria-pressed", v.name === voices.selected ? "true" : "false");
+      card.appendChild(voiceArt(v.name));
+
+      var row = document.createElement("div");
+      row.className = "voice-row";
+
+      var label = document.createElement("span");
+      label.className = "voice-name";
+      label.textContent = v.name;
+      row.appendChild(label);
+
+      if (v.name === voices.selected) {
+        var badge = document.createElement("span");
+        badge.className = "voice-badge";
+        badge.textContent = "active";
+        row.appendChild(badge);
+      }
+
+      var play = document.createElement("span");
+      play.className = "voice-play";
+      play.setAttribute("role", "button");
+      play.setAttribute("tabindex", "0");
+      play.setAttribute("aria-label", "Preview " + v.name);
+      play.appendChild(svgIcon("M8 5l11 7-11 7z", true));
+      play.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        preview(v.name, play);
+      });
+      play.addEventListener("keydown", function (ev) {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        preview(v.name, play);
+      });
+      row.appendChild(play);
+
+      card.appendChild(row);
+      card.addEventListener("click", function () { selectVoice(v.name); });
+      el.voiceGrid.appendChild(card);
+    });
+
+    var add = document.createElement("button");
+    add.type = "button";
+    add.className = "voice-card add";
+    add.appendChild(svgIcon("M12 5v14M5 12h14"));
+    var addText = document.createElement("span");
+    addText.textContent = "Add a voice";
+    add.appendChild(addText);
+    add.addEventListener("click", openComposer);
+    el.voiceGrid.appendChild(add);
+  }
+
+  function loadVoices() {
+    return fetch("/api/voices", { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        voices.list = (data && data.voices) || [];
+        voices.fallback = (data && data["default"]) || null;
+        // A voice saved in this browser can be gone from the server (renamed
+        // folder, different machine); fall back rather than 400 every request.
+        var known = voices.list.some(function (v) { return v.name === voices.selected; });
+        if (!known) {
+          voices.selected = voices.fallback ||
+            (voices.list[0] ? voices.list[0].name : null);
+          if (voices.selected) localStorage.setItem("va.voice", voices.selected);
+        }
+        paintChip();
+        renderVoices();
+      })
+      .catch(function () {
+        voices.list = [];
+        renderVoices();
+      });
+  }
+
+  function preview(name, button) {
+    if (voices.audio) { try { voices.audio.pause(); } catch (e) {} voices.audio = null; }
+    voices.playingName = null;
+
+    function play(url) {
+      var audio = new Audio(url);
+      voices.audio = audio;
+      voices.playingName = name;
+      renderVoices();
+      audio.addEventListener("ended", stopped);
+      audio.addEventListener("error", stopped);
+      audio.play().catch(stopped);
+      function stopped() {
+        if (voices.playingName === name) { voices.playingName = null; renderVoices(); }
+      }
+    }
+
+    if (voices.previews[name]) { play(voices.previews[name]); return; }
+
+    button.classList.add("loading");
+    fetch("/api/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: PREVIEW_TEXT, voice: name })
+    }).then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.blob();
+    }).then(function (blob) {
+      button.classList.remove("loading");
+      voices.previews[name] = URL.createObjectURL(blob);
+      play(voices.previews[name]);
+    }).catch(function () {
+      button.classList.remove("loading");
+      setAddStatus("That voice would not speak. Is the speech server up?", "bad");
+    });
+  }
+
+  /* ---- adding a voice */
+
+  function setAddStatus(text, kind) {
+    el.voiceStatus.textContent = text || "";
+    el.voiceStatus.className = "voice-add-status" + (kind ? " " + kind : "");
+  }
+
+  function openComposer() {
+    el.voiceAdd.hidden = false;
+    el.voiceAdd.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    el.voiceName.focus();
+  }
+
+  function closeComposer() {
+    stopCloneRecording(false);
+    el.voiceAdd.hidden = true;
+    el.voiceName.value = "";
+    el.voiceFile.value = "";
+    voices.clip = null;
+    el.voiceSave.disabled = true;
+    setAddStatus("");
+  }
+
+  function clipReady(message) {
+    el.voiceSave.disabled = false;
+    setAddStatus(message, "good");
+  }
+
+  function startCloneRecording() {
+    var chunks = [];
+    var total = 0;
+    var stopAt = null;
+
+    setAddStatus("Getting the microphone...");
+    openCapture(function (frame) {
+      chunks.push(frame);
+      total += frame.length;
+    }).then(function (handle) {
+      voices.recorder = { handle: handle, chunks: chunks, timer: null, tick: null };
+      el.voiceRecord.classList.add("recording");
+      stopAt = Date.now() + CLONE_SECONDS * 1000;
+
+      voices.recorder.tick = setInterval(function () {
+        var left = Math.max(0, Math.ceil((stopAt - Date.now()) / 1000));
+        el.voiceRecordLabel.textContent = "Recording - " + left + "s (tap to stop)";
+      }, 200);
+      voices.recorder.timer = setTimeout(finish, CLONE_SECONDS * 1000);
+      voices.recorder.finish = finish;
+      setAddStatus("Speak normally until it stops.");
+    }).catch(function (err) {
+      setAddStatus("The microphone is not available: " +
+                   (err && err.message ? err.message : err), "bad");
+    });
+
+    function finish() {
+      if (!voices.recorder) return;
+      var handle = voices.recorder.handle;
+      clearTimeout(voices.recorder.timer);
+      clearInterval(voices.recorder.tick);
+      voices.recorder = null;
+      var rate = handle.rate;
+      handle.close();
+      el.voiceRecord.classList.remove("recording");
+      el.voiceRecordLabel.textContent = "Record " + CLONE_SECONDS + " seconds";
+
+      var seconds = total / rate;
+      if (seconds < 3) {
+        setAddStatus("That was only " + seconds.toFixed(1) +
+                     " seconds; the server needs at least 3.", "bad");
+        return;
+      }
+      voices.clip = { buffer: encodeWav(chunks, total, rate) };
+      clipReady("Recorded " + seconds.toFixed(1) + " seconds. Name it and save.");
+    }
+  }
+
+  function stopCloneRecording(finishIt) {
+    if (!voices.recorder) return;
+    if (finishIt) { voices.recorder.finish(); return; }
+    clearTimeout(voices.recorder.timer);
+    clearInterval(voices.recorder.tick);
+    voices.recorder.handle.close();
+    voices.recorder = null;
+    el.voiceRecord.classList.remove("recording");
+    el.voiceRecordLabel.textContent = "Record " + CLONE_SECONDS + " seconds";
+  }
+
+  function saveVoice() {
+    var name = el.voiceName.value.trim();
+    if (!name) { setAddStatus("Give the voice a name first.", "bad"); el.voiceName.focus(); return; }
+    if (!voices.clip) { setAddStatus("Record or choose a clip first.", "bad"); return; }
+
+    el.voiceSave.disabled = true;
+    setAddStatus("Saving...");
+    fetch("/api/voices", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: name, data: toBase64(voices.clip.buffer) })
+    }).then(function (r) {
+      return r.json().then(function (obj) { return { ok: r.ok, obj: obj }; });
+    }).then(function (res) {
+      if (!res.ok) {
+        var msg = (res.obj && res.obj.error && res.obj.error.message) ||
+                  (res.obj && res.obj.error) || "the server refused it";
+        throw new Error(msg);
+      }
+      var saved = res.obj.name;
+      closeComposer();
+      return loadVoices().then(function () { selectVoice(saved); });
+    }).catch(function (err) {
+      el.voiceSave.disabled = false;
+      setAddStatus(err && err.message ? err.message : String(err), "bad");
+    });
+  }
+
+  function openDrawer() {
+    voices.open = true;
+    el.scrim.hidden = false;
+    el.drawer.hidden = false;
+    el.voicesBtn.setAttribute("aria-expanded", "true");
+    el.voiceClose.focus();
+    loadVoices();
+  }
+
+  function closeDrawer() {
+    voices.open = false;
+    closeComposer();
+    if (voices.audio) { try { voices.audio.pause(); } catch (e) {} voices.audio = null; }
+    voices.playingName = null;
+    el.scrim.hidden = true;
+    el.drawer.hidden = true;
+    el.voicesBtn.setAttribute("aria-expanded", "false");
+    el.voicesBtn.focus();
+  }
+
+  el.voicesBtn.addEventListener("click", function () {
+    if (voices.open) closeDrawer(); else openDrawer();
+  });
+  el.voiceClose.addEventListener("click", closeDrawer);
+  el.scrim.addEventListener("click", closeDrawer);
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && voices.open) closeDrawer();
+  });
+
+  el.voiceRecord.addEventListener("click", function () {
+    if (voices.recorder) stopCloneRecording(true);
+    else startCloneRecording();
+  });
+  el.voicePick.addEventListener("click", function () { el.voiceFile.click(); });
+  el.voiceFile.addEventListener("change", function () {
+    var file = el.voiceFile.files && el.voiceFile.files[0];
+    if (!file) return;
+    file.arrayBuffer().then(function (buffer) {
+      var head = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength));
+      if (String.fromCharCode.apply(null, head) !== "RIFF") {
+        setAddStatus("That is not a WAV file.", "bad");
+        return;
+      }
+      voices.clip = { buffer: buffer };
+      if (!el.voiceName.value.trim()) {
+        el.voiceName.value = file.name.replace(/\.wav$/i, "");
+      }
+      // Sample rate and depth vary, so the length is not worth guessing here;
+      // the server measures it properly and says so if it is out of range.
+      clipReady(file.name + " loaded. Name it and save.");
+    });
+  });
+  el.voiceCancel.addEventListener("click", closeComposer);
+  el.voiceSave.addEventListener("click", saveVoice);
+
   /* ------------------------------------------------------------- controls */
 
   function paintMic() {
@@ -605,4 +1041,7 @@
   setMeterLabel("ready", false);
   pollHealth();
   setInterval(pollHealth, 10000);
+  // Load the library up front, not on first open: the chat request needs to
+  // know which voice to ask for from the very first message.
+  loadVoices();
 })();

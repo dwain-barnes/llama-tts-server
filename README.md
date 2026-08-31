@@ -69,6 +69,21 @@ rest.
 - It is a real conversation: history is kept per browser session, and **New
   chat** forgets it.
 
+### Picking a voice
+
+The chip in the top bar names the voice that will speak the next reply. Click it
+for the voice library: a card per voice, a preview button on each that says one
+line in that voice, and the active one highlighted. Your choice is kept in the
+browser and sent with every message.
+
+![The voice library: a slide-out panel of voice cards, each with a coloured waveform, the active one highlighted, and an add-a-voice composer open below](webui/screenshot-voices.png)
+
+**Add a voice** records about ten seconds from your microphone - or takes a WAV
+you already have - and uploads it through the proxy to the speech server, which
+saves it into the voices folder and offers it straight away. No restart. The
+first preview of a new voice takes a second while it is synthesised; after that
+it is cached in the page.
+
 No Python? The launcher says so and carries on - `package\talk.ps1` is the
 PowerShell path and needs nothing extra. `-NoWebUi` skips the browser on purpose.
 
@@ -153,6 +168,9 @@ And Pocket TTS on CPU only (24 threads, no GPU):
 ## What the speech server gives you
 
 - `POST /v1/audio/speech`, the same request shape the OpenAI API uses. Text in, WAV out.
+- A **voice library**: point it at a folder of reference clips and every one becomes a
+  named voice you can ask for per request, the way `voice` works on the OpenAI endpoint.
+- `POST /v1/audio/voices` to add a voice at runtime - record ten seconds, send it, use it.
 - `GET /health` for supervisors and scripts.
 - A length cap that stops the model when it forgets to stop itself (see "Runaways" below).
 - Both TTS pipelines llama.cpp supports, with the right per-model rules applied automatically.
@@ -262,6 +280,7 @@ on the response rather than failing an otherwise valid request.
 | `lang` | no | ISO 639-1 code, default `en`. Qwen3-TTS only; ignored by Pocket TTS. |
 | `max_frames` | no | Overrides the runaway cap, in frames. |
 | `max_seconds` | no | The same cap in seconds, converted using the model's frame rate. |
+| `voice` | no | Name of a voice from the library. Unknown name -> 400 listing what there is. |
 | `response_format` | no | Only `wav` is supported. |
 
 Unknown fields are ignored, so clients written for the OpenAI endpoint mostly
@@ -291,6 +310,57 @@ nothing per request.
 
 If you leave it out the server says so on stdout. For Pocket TTS the reference is
 not optional and the server exits with an error instead.
+
+### The voice library
+
+One reference clip means one voice. Point the server at a *folder* of them and
+each file becomes a voice you can name per request:
+
+```
+--tts-voices-dir models\voices
+```
+
+`calm.wav` becomes the voice `calm`. `--tts-speaker-file` still works alongside
+it and becomes the voice named `default`, so an existing setup keeps behaving
+exactly as it did.
+
+| endpoint | does |
+|---|---|
+| `GET /v1/audio/voices` | Lists the voices, which one is the default, and whether the folder is writable. |
+| `POST /v1/audio/speech` with `"voice": "calm"` | Speaks in that voice. Unknown name -> 400 listing the real ones. The reply carries `X-TTS-Voice`. |
+| `POST /v1/audio/voices` | `{"name": "...", "data": "<base64 WAV>"}` saves a clip into the folder and offers it immediately. |
+
+An uploaded clip has to be a RIFF/WAVE file, mono or stereo, 3 to 30 seconds. The
+name is reduced to letters, digits, `.`, `-` and `_` before it becomes a
+filename. A name already in use is a 409, and so is uploading at all when the
+server was started without `--tts-voices-dir`.
+
+```sh
+curl http://127.0.0.1:8100/v1/audio/voices
+curl http://127.0.0.1:8100/v1/audio/speech -H "Content-Type: application/json" \
+     -d '{"input":"Hello there","voice":"narration"}' -o out.wav
+```
+
+**Switching voice costs nothing measurable.** The model is the same either way -
+only the reference waveform changes - and libmtmd derives the speaker
+conditioning inside every generation regardless of which clip it is given, so
+there is no per-voice state to rebuild. Alternating between two voices measured
+355 ms per second of audio against 380 ms for repeating one voice (16 requests
+each, CPU build); the difference is smaller than the run-to-run noise, and the
+wrong way round. What the server does cache is the *decoded* clip: reading and
+resampling a WAV is real work, so each voice is decoded on first use and reused
+after that.
+
+That the voices genuinely differ is easy to check, and worth checking, because
+sampling is seeded randomly - the same voice does not produce the same bytes
+twice. Across 8 samples of one sentence per voice, `default` came out at RMS
+0.070 +/- 0.008 and `calm` at 0.021 +/- 0.002: about 10 within-voice standard
+deviations apart, with no overlap between the two sets at all.
+
+`setup.ps1` fills `models\voices\` with `default` plus three
+[kyutai/tts-voices](https://huggingface.co/kyutai/tts-voices) expresso clips
+(`calm`, `happy`, `narration` - two different speakers, three deliveries). It is
+idempotent: a voice already on disk is left alone.
 
 ## Runaways
 
@@ -355,7 +425,7 @@ The script base64-encodes the WAV into an OpenAI-style `input_audio` content
 part, asks the model to answer as a voice assistant, sends the text reply to
 `POST /v1/audio/speech` with a `max_seconds` cap, and writes `reply.wav`. Useful
 flags: `--llm-url`, `--tts-url`, `--prompt`, `--system`, `--max-seconds`,
-`--text-only`.
+`--voice`, `--text-only`. `package\talk.ps1` takes `-Voice` for the same thing.
 
 ### The same chain over HTTP
 
@@ -370,8 +440,11 @@ python scripts\webui-server.py --port 8123
 |---|---|
 | `GET /` | the page in `webui/` |
 | `GET /api/health` | both backends, aggregated: `{"llm":{"ok":true,...},"tts":{...},"ok":true}` |
-| `POST /api/chat` | `{sessionId, audio: <base64 wav>, text}` in, server-sent events out |
+| `POST /api/chat` | `{sessionId, audio: <base64 wav>, text, voice}` in, server-sent events out |
 | `GET /api/audio/<id>` | one synthesised sentence, as a WAV |
+| `GET /api/voices` | the speech server's voice library, passed straight through |
+| `POST /api/voices` | `{name, data}` - adds a voice; the speech server does the validating |
+| `POST /api/speak` | `{text, voice}` in, one WAV out. What the preview buttons use. |
 | `POST /api/clear` | `{sessionId}` - forget that conversation |
 
 Every `/api/chat` event is one `data:` line of JSON with a `type`:
