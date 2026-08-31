@@ -1,2 +1,7 @@
 *.patch -text
 src/tts-server.cpp text eol=lf
+
+# The Windows package is run by cmd.exe and PowerShell, which want CRLF.
+# .bat in particular misbehaves with LF endings.
+*.bat text eol=crlf
+*.ps1 text eol=crlf

@@ -1,0 +1,23 @@
+{
+  "gpuIndex": 0,
+  "llmPort": 8090,
+  "ttsPort": 8100,
+  "quant": "auto",
+  "contextSize": 8192,
+  "llmGpuLayers": 99,
+  "ttsOnCpu": true,
+  "modelsDir": "",
+  "bin": {
+    "llamaServer": "",
+    "llamaTtsServer": "",
+    "llamaTtsServerCpu": ""
+  },
+  "models": {
+    "llm": "",
+    "llmMmproj": "",
+    "tts": "",
+    "ttsMmproj": "",
+    "voice": ""
+  },
+  "pocketTtsLocalSource": "I:\\models\\pocket-tts"
+}

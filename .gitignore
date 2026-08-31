@@ -2,3 +2,6 @@ build/
 models/
 *.wav
 __pycache__/
+package/logs/
+package/bin/
+package/config.local.json
