@@ -64,6 +64,23 @@ after warm-up:
 | speaking (`llama-tts-server`) | 1.27 s |
 | **full turn, recording in to audio out** | **1.89 s** |
 
+`talk.ps1` and `scripts/voice-chat.py` stream by default: the reply is generated
+with `stream: true` and each finished sentence is sent to the speech server while
+the model writes the next one. That does not make the whole turn shorter, it
+makes the *wait* shorter. On a four-sentence answer to "Tell me three
+interesting facts about Wales", warm:
+
+| | time to first audio | time to the last byte |
+|---|---|---|
+| `--no-stream` (speak the whole reply at once) | 3.65 s | 3.68 s |
+| streaming, sentence by sentence | **1.32 to 1.76 s** | 4.1 to 6.0 s |
+
+The last-byte figure is slightly worse because each sentence pays its own
+request overhead, but nobody waits for the last byte: playback of sentence one
+starts while sentence two is still being synthesised, so the answer finishes
+speaking sooner than the non-streaming version does. Pass `-NoStream`
+(`--no-stream` in Python) for the old behaviour.
+
 Pocket TTS synthesis runs at **5.76x realtime on CPU alone**. Startup to READY,
 with both models warmed, is a few seconds once the weights are in the OS cache
 and around a minute on a cold first run.

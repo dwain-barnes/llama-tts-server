@@ -22,6 +22,12 @@
 .PARAMETER NoPlay
     Write the reply but do not play it.
 
+.PARAMETER NoStream
+    Wait for the whole answer before speaking any of it. By default the reply is
+    streamed: each finished sentence is spoken while the model writes the next,
+    which starts the audio about a second sooner. Streaming needs Python on your
+    PATH; without it this falls back to the non-streaming path automatically.
+
 .PARAMETER Device
     ffmpeg microphone name, if the automatic pick is wrong. List them with:
         ffmpeg -list_devices true -f dshow -i dummy
@@ -38,6 +44,7 @@ param(
     [string]$Output,
     [switch]$NoPlay,
     [string]$Device,
+    [switch]$NoStream,
     [int]$MaxSeconds = 30
 )
 
@@ -126,6 +133,29 @@ if (-not $Text) {
     } else {
         $wav = Start-Recording -Path (Join-Path $PSScriptRoot 'question.wav')
         if (-not $wav) { exit 1 }
+    }
+}
+
+# ------------------------------------------------------------------ streaming
+# The Python chain speaks each sentence as soon as the model finishes it, so the
+# reply starts about a second sooner. Only for the recorded path: -Text here
+# means "just read this out", which has nothing to stream.
+$voiceChat = Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts\voice-chat.py'
+if ($wav -and -not $NoStream -and (Test-Path $voiceChat)) {
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $py) { $py = Get-Command py -ErrorAction SilentlyContinue }
+    if ($py) {
+        Write-Step "Thinking"
+        $pyArgs = @($voiceChat, $wav, '-o', $Output,
+                    '--llm-url', $llmUrl, '--tts-url', $ttsUrl,
+                    '--max-seconds', $MaxSeconds)
+        if ($NoPlay) { $pyArgs += '--no-play' }
+        & $py.Source @pyArgs
+        if ($LASTEXITCODE -eq 0) {
+            Write-Ok ("wrote {0} ({1})" -f $Output, (Format-Size (Get-Item $Output).Length))
+            exit 0
+        }
+        Write-Warn2 "Streaming failed; falling back to the plain path."
     }
 }
 
