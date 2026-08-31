@@ -105,17 +105,25 @@ function Start-Recording {
     Write-Host "  Press Enter to start speaking..." -ForegroundColor White
     [void][Console]::ReadLine()
 
-    $ffArgs = @('-hide_banner', '-loglevel', 'error', '-y',
-                '-f', 'dshow', '-i', "audio=$mic",
-                '-ar', '24000', '-ac', '1', $Path)
-    $p = Start-Process -FilePath $ff.Source -ArgumentList $ffArgs -PassThru -NoNewWindow `
-         -RedirectStandardOutput (Join-Path $PSScriptRoot 'logs\rec.out.log') `
-         -RedirectStandardError  (Join-Path $PSScriptRoot 'logs\rec.err.log')
+    # Build the command line by hand: the device name contains spaces, and
+    # Start-Process -ArgumentList joins arguments without quoting them.
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $ff.Source
+    $psi.Arguments = ('-hide_banner -loglevel error -y -f dshow -i "audio={0}" -ar 24000 -ac 1 "{1}"' -f $mic, $Path)
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $errTask = $p.StandardError.ReadToEndAsync()
 
     Write-Host "  Recording. Press Enter when you have finished." -ForegroundColor Green
     [void][Console]::ReadLine()
-    try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch { }
-    Start-Sleep -Milliseconds 400
+    # Ask ffmpeg to stop cleanly so it finalizes the WAV header; kill only if
+    # it does not oblige.
+    try { $p.StandardInput.Write('q'); $p.StandardInput.Close() } catch { }
+    if (-not $p.WaitForExit(3000)) { try { $p.Kill() } catch { }; $p.WaitForExit() }
+    Set-Content -Path (Join-Path $PSScriptRoot 'logs\rec.err.log') -Value $errTask.Result
     if (-not (Test-Path $Path) -or (Get-Item $Path).Length -lt 1000) {
         Write-Fail "The recording came out empty. Is the microphone muted?"
         return $null
