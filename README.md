@@ -69,6 +69,31 @@ rest.
 - It is a real conversation: history is kept per browser session, and **New
   chat** forgets it.
 
+### What you said, written down
+
+There is no speech-to-text in this chain and there is not going to be - the
+model listens to your audio and answers it, which is the whole point. So a
+spoken turn appears in the transcript as a chip: a waveform, and *Spoken -
+2.7s*. Once the reply is finished, the same model is asked one extra question -
+what did that clip say? - and the chip turns into the words, with a small
+microphone and the duration left underneath so it is still visibly something
+you said out loud. It usually lands about two tenths of a second after the reply
+ends. The words are also written back into the conversation history, in place of
+the placeholder that used to stand in for a spoken turn, so when the audio ages
+out of the context window the model remembers the question rather than the fact
+that one was asked.
+
+Nothing waits for it. The request goes out *after* the reply is done, never
+before and never alongside, so the answer you hear is not delayed by a single
+millisecond. And the conversation always wins: if you have started your next
+turn by the time it would be sent, it is not sent, and if you start one while it
+is in flight, the connection is closed under it and the card goes straight back
+to you. Rapid-fire talking therefore costs you the transcripts, not the speed -
+the chip simply stays as it was, which is honest, because nobody wrote those
+words down. The same is true of a reply you cut off mid-sentence, and of any
+transcription that fails: it is logged and forgotten. Set `TRANSCRIBE_SPOKEN =
+False` at the top of `scripts/webui-server.py` to turn the whole thing off.
+
 ### Conversation mode
 
 **[▶ Watch it running on a $249 Jetson](https://github.com/dwain-barnes/jetson-voice-assistant/blob/main/demo/jetson-demo.mp4)**
@@ -564,12 +589,23 @@ audio     {index, url, seconds, ttsMs, atMs}   that sentence, spoken
 error     {message, index?}               one sentence failed, or the stream did
 done      {text, sentences, firstTokenMs, firstAudioMs, llmMs, totalMs,
            interrupted, ok}
+transcript {turnId, text}                 what the spoken turn said, after the
+                                          fact - the last event, if it comes
 ```
 
 Deltas and audio events interleave, because the speech server is already working
 on sentence one while the model writes sentence two. History is kept in memory
 per `sessionId`; the audio of older turns is dropped from the context, the text
 is kept.
+
+`done` is not the end of the stream. A turn that arrived as audio may be
+followed by one `transcript` event carrying what the model heard in it, so a
+client must keep reading until the stream closes rather than hanging up on
+`done`. It is optional in every sense: it does not come for typed turns, for
+interrupted ones, when the transcription fails, or when a newer turn for that
+session started first - in which case the one in flight is cancelled outright,
+so the next question is never queued behind it. `TRANSCRIBE_SPOKEN` at the top
+of `scripts/webui-server.py` switches it off; nothing else changes.
 
 #### Interrupting a turn
 
